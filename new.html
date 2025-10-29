@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Checkout Demo — Razorpay Sandbox + COD</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Razorpay web checkout JS -->
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+  <style>
+    :root {
+      --accent: #0b74de;
+      --muted: #666;
+      --bg: #f7fafc;
+    }
+    body { font-family: Inter, system-ui, Arial; margin: 0; background: var(--bg); color:#111; }
+    .container { max-width: 980px; margin: 32px auto; padding: 24px; background: #fff; border-radius: 12px; box-shadow: 0 8px 30px rgba(30,30,30,0.06); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom: 20px; }
+    h1 { margin:0; font-size:20px; }
+    .row { display:flex; gap:18px; align-items:flex-start; }
+    .products, .cart, .checkout { background:#fbfdff; padding:16px; border-radius:10px; flex:1; }
+    .product { display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px dashed #eee; }
+    .product:last-child { border-bottom:none; }
+    button { background:var(--accent); color:#fff; border:0; padding:8px 12px; border-radius:8px; cursor:pointer; }
+    button.ghost { background:transparent; color:var(--accent); border:1px solid rgba(11,116,222,0.12); }
+    .muted { color:var(--muted); font-size:13px; }
+    .select-row { display:flex; gap:10px; align-items:center; margin:8px 0 12px 0; }
+    label { display:flex; gap:8px; align-items:center; }
+    input[type="radio"] { transform:scale(1.05); }
+    .checkout-card { padding:12px; background:#fff; border-radius:8px; box-shadow: 0 4px 12px rgba(0,0,0,0.04); }
+    .center { text-align:center; }
+    .success { background: #e6ffef; border-left: 4px solid #21a366; padding:10px 12px; border-radius:6px; }
+    .error { background: #fff0f0; border-left: 4px solid #e03e3e; padding:10px 12px; border-radius:6px; }
+    .small { font-size:13px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container" id="app">
+    <header>
+      <h1>Checkout Demo — Razorpay Sandbox + COD</h1>
+      <div class="small">Demo: choose products, pick payment method, complete sandbox Razorpay flow</div>
+    </header>
+
+    <div class="row">
+      <!-- Products -->
+      <section class="products">
+        <h3>Products</h3>
+        <div id="productsList"></div>
+      </section>
+
+      <!-- Cart -->
+      <section class="cart">
+        <h3>Your Cart</h3>
+        <div id="cartList" class="checkout-card"></div>
+        <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center">
+          <div class="muted">Total: <strong id="totalAmount">₹0.00</strong></div>
+          <button id="goToCheckoutBtn" class="ghost">Proceed to Checkout</button>
+        </div>
+      </section>
+
+      <!-- Checkout / Payment -->
+      <section class="checkout">
+        <h3>Checkout</h3>
+        <div class="checkout-card">
+          <div class="muted">Select Payment Method</div>
+          <div class="select-row">
+            <label><input type="radio" name="paymentMethod" value="razorpay" checked> Razorpay (Test)</label>
+            <label><input type="radio" name="paymentMethod" value="cod"> Cash On Delivery</label>
+          </div>
+
+          <div style="margin-top:8px;">
+            <div class="muted">Shipping / Prefill (demo)</div>
+            <input id="prefillName" type="text" placeholder="Name" style="width:100%; padding:8px; border-radius:6px; margin-top:6px;" value="Test User">
+            <input id="prefillEmail" type="email" placeholder="Email" style="width:100%; padding:8px; border-radius:6px; margin-top:8px;" value="test@example.com">
+            <input id="prefillContact" type="text" placeholder="Phone" style="width:100%; padding:8px; border-radius:6px; margin-top:8px;" value="9999999999">
+          </div>
+
+          <div style="margin-top:12px; display:flex; gap:10px;">
+            <button id="payBtn">Pay / Place Order</button>
+            <button id="clearCartBtn" class="ghost">Clear Cart</button>
+          </div>
+
+          <div style="margin-top:12px" id="messageArea"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Confirmation area -->
+    <div id="confirmation" style="margin-top:18px; display:none;">
+      <div class="success" id="confirmationBox"></div>
+    </div>
+  </div>
+
+  <script>
+    /*****************************************************************************
+     * Configuration - EDIT THESE VALUES
+     *
+     * IMPORTANT:
+     * - BACKEND endpoints below are example paths. Point them to your Django API:
+     *    e.g. backendBase = "https://mybackend.example.com";
+     *    checkout endpoint: POST `${backendBase}/api/cart/checkout/`
+     *    verify endpoint: POST `${backendBase}/api/orders/verify-razorpay-payment/`
+     *
+     * - Replace razorpayKey with your RAZORPAY_TEST_KEY_ID (frontend only).
+     * - This demo expects the backend to:
+     *    - For Razorpay option: create a Razorpay order (amount in paisa) and return a JSON with:
+     *        { success: true, razorpay: { id: "<razorpay_order_id>", amount: 50000, currency: "INR", receipt: "rcpt_123" }, internal_order_id: 42 }
+     *    - For COD: create your internal Order and return internal_order_id and status.
+     *****************************************************************************/
+    const backendBase = "";// <-- set to '' for same host or 'http://localhost:8000' etc
+    const RAZORPAY_KEY = "rzp_test_YOUR_TEST_KEY_ID"; // <-- replace with your test key id
+
+    // Demo product catalog
+    const products = [
+      { id: 1, name: "Wireless Earbuds", price: 2499.00 },
+      { id: 2, name: "Bluetooth Speaker", price: 1499.00 },
+      { id: 3, name: "USB-C Charger", price: 699.00 }
+    ];
+
+    // Very small, in-memory cart for demo
+    let cart = {};
+
+    // Utility: format INR
+    function formatINR(amount) {
+      return "₹" + amount.toFixed(2);
+    }
+
+    // Render products
+    function renderProducts() {
+      const list = document.getElementById("productsList");
+      list.innerHTML = "";
+      products.forEach(p => {
+        const div = document.createElement("div");
+        div.className = "product";
+        div.innerHTML = `
+          <div>
+            <div><strong>${p.name}</strong></div>
+            <div class="muted">Price: ${formatINR(p.price)}</div>
+          </div>
+          <div>
+            <button onclick="addToCart(${p.id})">Add</button>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    // Add product to cart
+    function addToCart(productId) {
+      if (!cart[productId]) cart[productId] = { ...products.find(p => p.id === productId), qty: 0 };
+      cart[productId].qty += 1;
+      renderCart();
+    }
+
+    // Render cart
+    function renderCart() {
+      const c = document.getElementById("cartList");
+      c.innerHTML = "";
+      let total = 0;
+      const keys = Object.keys(cart);
+      if (keys.length === 0) {
+        c.innerHTML = `<div class="muted">Your cart is empty.</div>`;
+      } else {
+        keys.forEach(k => {
+          const item = cart[k];
+          const line = document.createElement("div");
+          line.style.display = "flex";
+          line.style.justifyContent = "space-between";
+          line.style.padding = "6px 0";
+          line.innerHTML = `
+            <div>
+              <div><strong>${item.name}</strong> <span class="muted">x ${item.qty}</span></div>
+              <div class="muted">${formatINR(item.price)} each</div>
+            </div>
+            <div style="text-align:right">
+              <div>${formatINR(item.price * item.qty)}</div>
+              <div style="margin-top:6px">
+                <button class="ghost" style="margin-right:6px" onclick="decrease(${item.id})">-</button>
+                <button class="ghost" onclick="removeItem(${item.id})">Remove</button>
+              </div>
+            </div>
+          `;
+          c.appendChild(line);
+          total += item.price * item.qty;
+        });
+      }
+      document.getElementById("totalAmount").innerText = formatINR(total);
+    }
+
+    function decrease(id) {
+      if (cart[id]) {
+        cart[id].qty -= 1;
+        if (cart[id].qty <= 0) delete cart[id];
+        renderCart();
+      }
+    }
+    function removeItem(id) { delete cart[id]; renderCart(); }
+    function clearCart() { cart = {}; renderCart(); showMessage("Cleared cart", "muted"); }
+
+    // Helper: show messages
+    function showMessage(msg, type="muted") {
+      const area = document.getElementById("messageArea");
+      area.innerHTML = `<div class="${type === 'error' ? 'error' : type === 'success' ? 'success' : ''}">${msg}</div>`;
+      setTimeout(()=> { if (area.innerHTML) area.innerHTML = ""; }, 8000);
+    }
+
+    // Checkout handler
+    async function handleCheckout() {
+      const keys = Object.keys(cart);
+      if (keys.length === 0) { showMessage("Your cart is empty — add items first.", "error"); return; }
+
+      const paymentMethod = document.querySelector('input[name="paymentMethod"]:checked').value;
+      const prefill = {
+        name: document.getElementById("prefillName").value || "",
+        email: document.getElementById("prefillEmail").value || "",
+        contact: document.getElementById("prefillContact").value || ""
+      };
+
+      // Build a minimal payload (backend may expect different shape)
+      const orderPayload = {
+        payment_method: paymentMethod === "razorpay" ? "Razorpay" : "Cash On Delivery",
+        items: Object.values(cart).map(i => ({ product_id: i.id, qty: i.qty, price: Math.round(i.price * 100) })), // price in paisa suggestion
+        shipping: { name: prefill.name, email: prefill.email, phone: prefill.contact },
+      };
+
+      showMessage("Contacting backend to create order...", "muted");
+
+      try {
+        // POST to backend checkout endpoint
+        const res = await fetch((backendBase || "") + "/api/cart/checkout/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(orderPayload),
+          credentials: "include" // if you rely on session auth; adjust as needed
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error("Server error: " + errText || res.statusText);
+        }
+        const data = await res.json();
+
+        // Expected backend JSON shapes (examples):
+        // For Razorpay:
+        // { success: true, razorpay: { id: "order_XXXX", amount: 50000, currency: "INR", receipt:"rcpt_123" }, internal_order_id: 42 }
+        //
+        // For COD:
+        // { success: true, internal_order_id: 42, status: "Pending" }
+
+        if (!data.success) throw new Error(data.message || "Checkout failed");
+
+        if (orderPayload.payment_method === "Cash On Delivery") {
+          // COD path: backend created order already
+          showConfirmation(`Order placed (COD). Order ID: ${data.internal_order_id}`);
+          clearCart();
+          return;
+        }
+
+        // Razorpay path
+        const rz = data.razorpay;
+        if (!rz || !rz.id) throw new Error("Razorpay order not returned by backend");
+
+        // Build options for Razorpay Checkout
+        const options = {
+          key: RAZORPAY_KEY, // <-- your test key id here (frontend)
+          amount: rz.amount, // in paisa
+          currency: rz.currency || "INR",
+          name: "My E-Store (Sandbox)",
+          description: "Order Payment",
+          image: "", // optional logo url
+          order_id: rz.id, // razorpay order id returned from backend
+          prefill: {
+            name: prefill.name,
+            email: prefill.email,
+            contact: prefill.contact
+          },
+          notes: {
+            internal_order_id: data.internal_order_id
+          },
+          theme: { color: "#0b74de" }
+        };
+
+        const rzp = new Razorpay(options);
+
+        // success handler
+        rzp.open();
+
+        // attach event handlers for success/failure
+        rzp.on('payment.failed', function (response){
+          console.error("Payment failed:", response);
+          // Optional: call backend to mark order failed (recommended)
+          showMessage("Payment failed or cancelled. Please try again.", "error");
+        });
+
+        // The Razorpay checkout will call a success handler automatically by resolving the "handler" function if provided.
+        // Because in web checkout we didn't pass a "handler" property to options, we listen to window events from success via a promise approach:
+        // But Razorpay's recommended approach is to define handler in options. We'll define it below and re-open.
+
+        // Re-define with handler to capture success and then verify with backend:
+        options.handler = async function (razorpayResponse) {
+          // razorpayResponse contains: razorpay_payment_id, razorpay_order_id, razorpay_signature
+          showMessage("Payment successful. Verifying with backend...", "muted");
+
+          try {
+            const verifyRes = await fetch((backendBase || "") + "/api/orders/verify-razorpay-payment/", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                razorpay_order_id: razorpayResponse.razorpay_order_id,
+                razorpay_payment_id: razorpayResponse.razorpay_payment_id,
+                razorpay_signature: razorpayResponse.razorpay_signature,
+                internal_order_id: data.internal_order_id
+              }),
+              credentials: "include"
+            });
+
+            if (!verifyRes.ok) {
+              const t = await verifyRes.text();
+              throw new Error("Verification failed: " + (t || verifyRes.statusText));
+            }
+            const vr = await verifyRes.json();
+            if (!vr.success) throw new Error(vr.message || "Verification failed");
+
+            // Success: clear cart and show confirmation
+            showConfirmation(`Payment verified. Order ID: ${data.internal_order_id}`);
+            clearCart();
+          } catch (err) {
+            console.error("Verification error:", err);
+            showMessage("Payment verified by Razorpay but server verification failed. Contact support.", "error");
+          }
+        };
+
+        // open checkout with handler defined
+        const rzp2 = new Razorpay(options);
+        rzp2.open();
+
+      } catch (err) {
+        console.error("Checkout error:", err);
+        showMessage("Checkout error: " + (err.message || err), "error");
+      }
+    }
+
+    function showConfirmation(text) {
+      document.getElementById("confirmationBox").innerText = text;
+      document.getElementById("confirmation").style.display = "block";
+      // scroll to bottom
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    }
+
+    // wire buttons
+    document.getElementById("payBtn").addEventListener("click", handleCheckout);
+    document.getElementById("clearCartBtn").addEventListener("click", clearCart);
+    document.getElementById("goToCheckoutBtn").addEventListener("click", () => {
+      document.querySelector('input[name="paymentMethod"]').scrollIntoView({behavior:"smooth"});
+    });
+
+    // init
+    renderProducts();
+    renderCart();
+
+    /**************************************************************************
+     * Helpful tips for backend (Django) implementation to match this frontend:
+     *
+     * 1) Endpoint: POST /api/cart/checkout/
+     *    - If payment_method == 'Razorpay':
+     *        - Compute amount_in_paisa (integer). Call razorpay_client.order.create({
+     *            amount: amount_in_paisa, currency: "INR", receipt: f"rcpt_{internal_id}"
+     *          })
+     *        - Create internal Order with status 'Pending Payment' and store razorpay_order_id = razorpay_order['id']
+     *        - Return JSON: { success: true, razorpay: { id: ..., amount: ..., currency: ... }, internal_order_id: <id> }
+     *
+     *    - If payment_method == 'Cash On Delivery':
+     *        - Create internal Order with payment_method='Cash On Delivery', status='Pending'
+     *        - Deduct stock/create order items/clear cart as needed
+     *        - Return { success: true, internal_order_id: <id>, status: 'Pending' }
+     *
+     * 2) Endpoint: POST /api/orders/verify-razorpay-payment/
+     *    - Receive razorpay_order_id, razorpay_payment_id, razorpay_signature, internal_order_id
+     *    - Call razorpay_client.utility.verify_payment_signature({
+     *         'razorpay_order_id': razorpay_order_id,
+     *         'razorpay_payment_id': razorpay_payment_id,
+     *         'razorpay_signature': razorpay_signature
+     *      })
+     *    - If verification passes: mark internal order as 'Processing' or 'Paid', store payment ids/signature, and clear user's cart.
+     *    - If verification fails: respond with success: false and don't clear cart or deduct stock.
+     *
+     * 3) Security / Atomicity:
+     *    - Prefer to deduct stock & create order items only AFTER server-side verification, or use DB transactions so creating the Razorpay order does not reduce stock prematurely.
+     *    - Always use your RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET on the server. Never expose your secret on the client.
+     *
+     **************************************************************************/
+  </script>
+</body>
+</html>
